@@ -17,6 +17,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+# RoPE i długość przed source: poziomka_model_args.sh rozwija ${ROTARY_BASE:-84000} przy wczytaniu.
+export MAX_POSITION_EMBEDDINGS=8192
+export ROTARY_BASE=640000   # wagi checkpointu trenowane na 640000; nie wracamy do 84000
 source "${REPO_DIR}/examples/sft/megatron/poziomka_model_args.sh"
 
 MEGATRON_PATH="${MEGATRON_PATH:-${REPO_DIR}/Megatron-LM-core_v0.13.0}"
@@ -24,14 +27,13 @@ DATA_DIR="${DATA_DIR:-/media/nvme_2tb/maked/poziomka_train/miks_2B/megatron}"
 LOAD_CHECKPOINT="${LOAD_CHECKPOINT:-/media/nvme_2tb/maked/poziomka_train/poziomka-instruct-2026-09-30-7-dcp}"
 SAVE_CHECKPOINT="${SAVE_CHECKPOINT:-/media/nvme_2tb/maked/poziomka_train/poziomka_midtrening_2B_8192}"
 SEQ_LENGTH=8192
-export MAX_POSITION_EMBEDDINGS=8192
-export ROTARY_BASE=640000   # wagi checkpointu trenowane na 640000; nie wracamy do 84000
 GLOBAL_BATCH_SIZE="${GLOBAL_BATCH_SIZE:-256}"   # 256 x 8192 = 2,1M tokenów na krok, jak pretrening P5-P9
 LR="${LR:-3e-4}"
 WARMUP_ITERS="${WARMUP_ITERS:-50}"
 ROUTER_BIAS_UPDATE_RATE="${ROUTER_BIAS_UPDATE_RATE:-1e-3}"
 GPUS="${GPUS:-7}"
 
+[[ " ${POZIOMKA_MODEL_ARGS[*]} " == *" --rotary-base 640000 "* ]] || { echo "rotary-base w argumentach != 640000" >&2; exit 1; }
 [[ -f "${MEGATRON_PATH}/pretrain_gpt.py" ]] || { echo "Brak Megatrona: ${MEGATRON_PATH}" >&2; exit 1; }
 [[ -f "${DATA_DIR}/stats.json" ]] || { echo "Brak ${DATA_DIR}/stats.json (tokenizuj_miks.py)" >&2; exit 1; }
 [[ -f "${LOAD_CHECKPOINT}/latest_checkpointed_iteration.txt" ]] || { echo "Brak trackera DCP w ${LOAD_CHECKPOINT}" >&2; exit 1; }
