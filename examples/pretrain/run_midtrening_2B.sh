@@ -46,6 +46,11 @@ print(paths.replace(" ", ","), sum(c["tokeny"] for c in cz.values()) // (gbs * s
 PY
 )
 TRAIN_ITERS="${TRAIN_ITERS:-${AUTO_ITERS}}"
+# Megatron wymaga warmup < lr_decay_steps (= TRAIN_ITERS także przy constant); krótkie testy bez warmupu.
+if (( WARMUP_ITERS >= TRAIN_ITERS )); then
+    echo "WARMUP_ITERS=${WARMUP_ITERS} >= TRAIN_ITERS=${TRAIN_ITERS}: test bez warmupu" >&2
+    WARMUP_ITERS=0
+fi
 IFS=, read -r -a DATA_PATH <<< "${DATA_PATH_ARGS}"
 echo "data-path: ${DATA_PATH[*]}"
 echo "TRAIN_ITERS=${TRAIN_ITERS} (auto ${AUTO_ITERS}), GBS=${GLOBAL_BATCH_SIZE}, SEQ=${SEQ_LENGTH}, LR=${LR}, router=${ROUTER_BIAS_UPDATE_RATE}"
