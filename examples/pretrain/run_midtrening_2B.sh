@@ -35,7 +35,10 @@ GPUS="${GPUS:-7}"
 # GPU 0: embedding + 3 warstwy; GPU 6: 1 warstwa + głowica/loss.
 # Dodatkowe warstwy na GPU 4 i 5: mniej oczekujących aktywacji niż na początku PP.
 PIPELINE_LAYOUT='Et*3|t*2|t*2|t*2|t*3|t*3|tL'
-RECOMPUTE_MODULES=(moe_act layernorm)
+# Top-32 przy 8192 tokenach: sam bufor dispatch BF16 zajmuje 1 GiB.
+# moe_act zostawia za dużo aktywacji na 24 GB; przeliczamy całe MoE,
+# zachowując selective (bez ponownego forward całego attention).
+RECOMPUTE_MODULES=(moe layernorm)
 
 [[ " ${POZIOMKA_MODEL_ARGS[*]} " == *" --rotary-base 640000 "* ]] || { echo "rotary-base w argumentach != 640000" >&2; exit 1; }
 [[ -f "${MEGATRON_PATH}/pretrain_gpt.py" ]] || { echo "Brak Megatrona: ${MEGATRON_PATH}" >&2; exit 1; }
