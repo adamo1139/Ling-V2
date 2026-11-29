@@ -79,6 +79,8 @@ fi
 [[ -f "${LOAD_CHECKPOINT}/latest_checkpointed_iteration.txt" || -f "${LOAD_CHECKPOINT}/non_persistent/latest_checkpointed_iteration.txt" ]] || { echo "Brak trackera DCP w ${LOAD_CHECKPOINT} (także non_persistent)" >&2; exit 1; }
 
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+# Ogranicza fragmentację przy zmieniających się rozmiarach buforów MoE.
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 export CUDA_DEVICE_MAX_CONNECTIONS="${CUDA_DEVICE_MAX_CONNECTIONS:-1}"
 export NVTE_FLASH_ATTN="${NVTE_FLASH_ATTN:-1}"
 export NVTE_FUSED_ATTN="${NVTE_FUSED_ATTN:-0}"
