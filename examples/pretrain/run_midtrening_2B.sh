@@ -3,8 +3,12 @@ set -euo pipefail
 
 # Mid-trening Poziomki: ~2,2B tokenów apt4 (PL ~1,0B okna 8192 z niewidzianego HPLT3,
 # EN ~0,6B FineWeb-Edu 2025, ABCD/reading/math ~0,6B w 2 renderach), start z merge'a
-# poziomka-instruct-2026-09-30-7 (RoPE 640000). Kontekst 8192, 7 GPU: PP7 nierówno
-# (3 / 2 / 2 / 2 / 3 / 3 / 1 = 16 warstw), TP1, DP1. Stałe LR, krótki warmup (świeży Adam).
+# poziomka-instruct-2026-09-30-7 (RoPE 640000). Kontekst 8192, 8 GPU: PP8 nierówno
+# (3 / 2 / 2 / 2 / 2 / 2 / 2 / 1 = 16 warstw), TP1, DP1. Stałe LR, krótki warmup (świeży Adam).
+# Rotacyjne checkpointy wag co 20 kroków w SAVE_CHECKPOINT/non_persistent.
+# Megatron przed zapisem zostawia jeden najnowszy katalog; po zapisie są dwa.
+# Bez archiwów co 100 kroków; końcowy checkpoint zapisuje się osobno w SAVE_CHECKPOINT.
+# RESUME=1 wznawia z najnowszego zapisu (nadal bez stanu Adama i RNG).
 # Router: ROUTER_BIAS_UPDATE_RATE=1e-3 po poprawce licznika
 # (training/megatron/ROUTER_FIX.md); na nowej maszynie najpierw:
 #   bash training/megatron/apply_router_bias_fix.sh
@@ -13,7 +17,7 @@ set -euo pipefail
 # Wagi miksu = liczby tokenów części, TRAIN_ITERS = tokeny / (GBS * SEQ), czyli każda
 # część przechodzi ~raz. Opis i decyzje: srodkowy-trening/PLAN_miks_2B.md.
 #
-# Najpierw test wczytania DCP w PP7 i jednego kroku:  TRAIN_ITERS=1 bash run_midtrening_2B.sh
+# Najpierw test wczytania DCP w PP8 i jednego kroku:  TRAIN_ITERS=1 bash run_midtrening_2B.sh
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
@@ -31,10 +35,10 @@ GLOBAL_BATCH_SIZE="${GLOBAL_BATCH_SIZE:-256}"   # 256 x 8192 = 2,1M tokenów na 
 LR="${LR:-3e-4}"
 WARMUP_ITERS="${WARMUP_ITERS:-50}"
 ROUTER_BIAS_UPDATE_RATE="${ROUTER_BIAS_UPDATE_RATE:-1e-3}"
-GPUS="${GPUS:-7}"
-# GPU 0: embedding + 3 warstwy; GPU 6: 1 warstwa + głowica/loss.
-# Dodatkowe warstwy na GPU 4 i 5: mniej oczekujących aktywacji niż na początku PP.
-PIPELINE_LAYOUT='Et*3|t*2|t*2|t*2|t*3|t*3|tL'
+GPUS=8
+LATEST_SAVE_INTERVAL=20
+# GPU 0: embedding + dense + 2 MoE; GPU 7: 1 MoE + głowica/loss.
+PIPELINE_LAYOUT='Et*3|t*2|t*2|t*2|t*2|t*2|t*2|tL'
 # Top-32 przy 8192 tokenach: sam bufor dispatch BF16 zajmuje 1 GiB.
 # moe_act zostawia za dużo aktywacji na 24 GB; przeliczamy całe MoE,
 # zachowując selective (bez ponownego forward całego attention).
@@ -43,7 +47,6 @@ RECOMPUTE_MODULES=(moe layernorm)
 [[ " ${POZIOMKA_MODEL_ARGS[*]} " == *" --rotary-base 640000 "* ]] || { echo "rotary-base w argumentach != 640000" >&2; exit 1; }
 [[ -f "${MEGATRON_PATH}/pretrain_gpt.py" ]] || { echo "Brak Megatrona: ${MEGATRON_PATH}" >&2; exit 1; }
 [[ -f "${DATA_DIR}/stats.json" ]] || { echo "Brak ${DATA_DIR}/stats.json (tokenizuj_miks.py)" >&2; exit 1; }
-[[ -f "${LOAD_CHECKPOINT}/latest_checkpointed_iteration.txt" ]] || { echo "Brak trackera DCP w ${LOAD_CHECKPOINT}" >&2; exit 1; }
 
 # Wagi = tokeny części; TRAIN_ITERS z sumy (nadpisywalne, np. 1 do testu).
 read -r DATA_PATH_ARGS AUTO_ITERS < <(python3 - "${DATA_DIR}" "${GLOBAL_BATCH_SIZE}" "${SEQ_LENGTH}" <<'PY'
@@ -73,6 +76,8 @@ elif [[ -e "${SAVE_CHECKPOINT}" && "${TRAIN_ITERS}" != 1 ]]; then
     echo "Katalog wyjściowy istnieje: ${SAVE_CHECKPOINT} (RESUME=1 albo inny SAVE_CHECKPOINT)" >&2; exit 1
 fi
 
+[[ -f "${LOAD_CHECKPOINT}/latest_checkpointed_iteration.txt" || -f "${LOAD_CHECKPOINT}/non_persistent/latest_checkpointed_iteration.txt" ]] || { echo "Brak trackera DCP w ${LOAD_CHECKPOINT} (także non_persistent)" >&2; exit 1; }
+
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export CUDA_DEVICE_MAX_CONNECTIONS="${CUDA_DEVICE_MAX_CONNECTIONS:-1}"
 export NVTE_FLASH_ATTN="${NVTE_FLASH_ATTN:-1}"
@@ -86,10 +91,10 @@ mkdir -p "${SAVE_CHECKPOINT}"
 cp "${BASH_SOURCE[0]}" "${SAVE_CHECKPOINT}/"
 cp "${DATA_DIR}/stats.json" "${SAVE_CHECKPOINT}/miks_stats.json"
 
-# PP7 nierówno nadpisuje PP8 z poziomka_model_args.sh (argparse: ostatnia wartość wygrywa).
+# Jawny podział PP8 uwzględnia embedding i głowicę wyjściową.
 torchrun --standalone --nproc_per_node="${GPUS}" "${MEGATRON_PATH}/pretrain_gpt.py" \
     "${POZIOMKA_MODEL_ARGS[@]}" \
-    --pipeline-model-parallel-size 7 \
+    --pipeline-model-parallel-size 8 \
     --pipeline-model-parallel-layout "${PIPELINE_LAYOUT}" \
     --data-path "${DATA_PATH[@]}" --split 9999,1,0 \
     --tokenizer-type HuggingFaceTokenizer --tokenizer-model "${REPO_DIR}/resource/tokenizer/apt4" \
@@ -106,7 +111,9 @@ torchrun --standalone --nproc_per_node="${GPUS}" "${MEGATRON_PATH}/pretrain_gpt.
     --attention-softmax-in-fp32 --no-masked-softmax-fusion \
     --load "${LOAD_CHECKPOINT}" --save "${SAVE_CHECKPOINT}" --ckpt-format torch_dist \
     --no-save-optim --no-save-rng \
-    --save-interval "${SAVE_INTERVAL:-100}" --eval-interval "${EVAL_INTERVAL:-250}" \
+    --save-interval "${TRAIN_ITERS}" \
+    --non-persistent-save-interval "${LATEST_SAVE_INTERVAL}" --non-persistent-ckpt-type global \
+    --eval-interval "${EVAL_INTERVAL:-250}" \
     --eval-iters "${EVAL_ITERS:-2}" --log-interval 1 --log-throughput --no-one-logger \
-    --wandb-project "${WANDB_PROJECT:-poziomka}" --wandb-exp-name "${WANDB_NAME:-midtrening_2B_8192_pp7}" \
+    --wandb-project "${WANDB_PROJECT:-poziomka}" --wandb-exp-name "${WANDB_NAME:-midtrening_2B_8192_pp8}" \
     "${LOAD_ARGS[@]}" "$@" 2>&1 | tee "${SAVE_CHECKPOINT}/log.txt"
