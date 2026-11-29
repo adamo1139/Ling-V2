@@ -313,7 +313,12 @@ class BailingMoeV2Gate(nn.Module):
     ):
         num_tokens, _ = scores.size()
         # Organize the experts into groups
-        group_scores = scores.view(num_tokens, self.n_group, -1).topk(2, dim=-1)[0].sum(dim=-1)
+        # Match Ling-patched Megatron: top-k/group-top-k scores per group.
+        # Hard-coded top-2 is only equivalent for top-4 with two groups.
+        group_scores = (
+            scores.view(num_tokens, self.n_group, -1)
+            .topk(self.top_k // self.topk_group, dim=-1)[0].sum(dim=-1)
+        )
         group_idx = torch.topk(group_scores, k=self.topk_group, dim=-1, sorted=False)[1]
         group_mask = torch.zeros_like(group_scores)
         group_mask.scatter_(1, group_idx, 1)

@@ -1,0 +1,64 @@
+--- a/megatron/core/transformer/moe/router.py
++++ b/megatron/core/transformer/moe/router.py
+@@ -142,6 +142,13 @@
+             self.local_tokens_per_expert = None
+             self.expert_bias = None
+ 
++    def _accumulate_expert_counts(self, tokens_per_expert):
++        # Count real assignments before capacity dropping/padding, once per
++        # training microbatch. Recompute's no-grad pass and evaluation must not count.
++        if self.enable_expert_bias and self.training and torch.is_grad_enabled():
++            with torch.no_grad():
++                self.local_tokens_per_expert += tokens_per_expert
++
+     def _maintain_float32_expert_bias(self):
+         """
+         Maintain the expert bias in float32.
+@@ -233,6 +240,8 @@
+             expert_bias=self.expert_bias,
+         )
+ 
++        self._accumulate_expert_counts(tokens_per_expert)
++
+         if self.training and torch.is_grad_enabled():
+             # Apply auxiliary load balancing loss
+             # Skip auxiliary loss calculations when using torch.no_grad() or checkpointing.
+@@ -275,6 +284,8 @@
+             score_function=self.score_function,
+             expert_bias=self.expert_bias,
+         )
++
++        self._accumulate_expert_counts(tokens_per_expert)
+ 
+         if self.training and torch.is_grad_enabled():
+             # Apply sequence-auxiliary load balancing loss
+@@ -410,13 +421,14 @@
+ 
+         if self.routing_type == "sinkhorn":
+             scores, routing_map = self.sinkhorn_load_balancing(logits)
++            self._accumulate_expert_counts(routing_map.sum(dim=0))
+         elif self.routing_type == "aux_loss":
+             scores, routing_map = self.aux_loss_load_balancing(logits)
+         elif self.routing_type == "seq_aux_loss":
+             scores, routing_map = self.seq_aux_loss_load_balancing(logits, bsz, seq_length)
+         elif self.routing_type == "none":
+             # A naive top-k routing without load balancing
+-            scores, routing_map, _ = topk_softmax_with_capacity(
++            scores, routing_map, tokens_per_expert = topk_softmax_with_capacity(
+                 logits,
+                 self.topk,
+                 capacity_factor=self.config.moe_expert_capacity_factor,
+@@ -430,12 +442,9 @@
+                 score_function=self.score_function,
+                 expert_bias=self.expert_bias,
+             )
++            self._accumulate_expert_counts(tokens_per_expert)
+         else:
+             raise ValueError(f"Unsupported MoE routing type: {self.routing_type}")
+-        # Prevent extra local tokens accumulation on evaluation or activation recomputation
+-        if self.enable_expert_bias and torch.is_grad_enabled():
+-            with torch.no_grad():
+-                self.local_tokens_per_expert += routing_map.sum(dim=0)
+ 
+         return scores, routing_map
+ 

@@ -15,10 +15,12 @@ unzip $ZIP_FILE
 
 echo "步骤 3/4: 移动补丁文件..."
 cp ${SCRIPT_DIR}/$PATCH_FILE $EXTRACTED_DIR/
+cp "${SCRIPT_DIR}/router_bias_counts.patch" "$EXTRACTED_DIR/"
 
 echo "步骤 4/4: 应用补丁..."
 cd $EXTRACTED_DIR
 patch -p1 < $PATCH_FILE
+patch -p1 < router_bias_counts.patch
 
 echo "补丁应用成功！"
 cd ..
