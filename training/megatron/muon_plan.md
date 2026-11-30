@@ -11,7 +11,6 @@ i AdamW dla reszty. Pierwsze zastosowanie: mid-trening 2B (PP8, TP1, DP1, EP1).
 | CMuon, arXiv 2608.02502 (DiT, obrazy) | tnie QKV na Q/K/V, SwiGLU fc1 na gate/up, AdaLN na 6; momentum na całym tensorze, cięcie po Nesterovie | ablacja: pojedyncze cięcia marginalne, wszystkie razem wyraźnie lepsze; usuwa późne plateau Muona | NS 5–6 kroków (quintic), skala 0,2·√max(m,n) per kawałek, opcjonalnie ×√N (przyspiesza start), LR = AdamW |
 | Qwen3.8-Next, arXiv 2608.30320 (LLM MoE) | QKV **per głowa**, fc1 na gate/up, wzdłuż wymiaru wyjścia; skala liczona z kształtu prawdziwego operatora | per głowa: lepszy loss i benchmarki; gate/up: loss bez zmian, benchmarki trochę lepsze (bez liczb w tekście) | Nesterov μ = 0,95; NS 8 kroków Polar Express; γ = 0,2·√max(A,B); router, embedding, głowica na AdamW |
 | NVIDIA, arXiv 2607.20548 (Qwen3-30B-A3B, 1T tok.) | porównanie QKV split vs fused | split: niższy loss **na początku**, po 1T tokenów identyczny | EMA β = 0,9 bez Nesterova; NS 16 kroków Polar Express (BF16); WD 0,1 rozłączny |
-| arXiv 2610.37914 (małe MoE, 55M–108M aktywnych) | — | Muon na **szkielecie** (nie na routerze) podnosi nierównowagę **pierwszej warstwy MoE**: span biasu 0,084 → 0,194, najbardziej obciążony ekspert 4–7× uczciwy udział na starcie; router na AdamW tego nie naprawia (wręcz większe wahania w warmupie); gęsta warstwa 0 też nie | najsilniej pomaga **Muon z połową LR**, częściowo **4× szybszy bias** |
 
 Wnioski dla nas:
 - Cięcie QKV i gate/up jest w LLM-ach sprawdzone (Megatron upstream ma split QKV domyślnie).
@@ -21,7 +20,6 @@ Wnioski dla nas:
 - Mnożnik ×√N z CMuon nie ma odpowiednika w LLM-ach; przy cięciu per głowa (N = 24)
   dawałby ×4,9 — domyślnie **wyłączony**, skala z kształtu każdego kawałka (jak Qwen).
 - Router zostaje na AdamW (decyzja + Qwen), ale **pierwsza warstwa MoE (warstwa 1) jest
-  ryzykiem** według 2610.37914 — patrz §5. Nasz routing (128 ekspertów, 8 grup, top-2 grup,
   top-32 / top-4) nie był tam testowany.
 
 ## 2. Co tniemy (kształty z DCP 2026-09-30-7; w pamięci TE: `[out, in]`)
@@ -88,27 +86,12 @@ Megatron jest w repo nieśledzony; zmiany idą jako patch jak poprawka routera:
 - **Flagi** (`arguments.py`): `--optimizer cmuon`, `--muon-momentum 0.95`,
   `--muon-no-nesterov`, `--muon-ns-steps 5`, `--muon-ns-coeffs {quintic,polar_express}`,
   `--muon-qkv-split {none,qkv,group,head}` (domyślnie `head`), `--muon-no-split-glu`,
-  `--muon-chunk-rescale`, `--muon-lr-mult 1.0`.
+  `--muon-chunk-rescale`, `--muon-lr-mult 1.0` (mnożnik LR Muona względem Adama).
 - **Checkpointy**: na razie wymagamy `--no-save-optim` (jak w obecnych biegach); asercja
   w fabryce. Zapis stanu CMuona — osobno, gdy będzie potrzebne wznawianie z momentami.
 - **Launcher**: `run_midtrening_2B.sh` przyjmuje `OPTIMIZER=cmuon` i `MUON_*`.
 
-## 5. Ryzyko: pierwsza warstwa MoE
-
-Według 2610.37914 Muon na szkielecie przesuwa wejścia routera pierwszej warstwy MoE we
-wspólnym kierunku; bias balansujący długo to kompensuje. Router na AdamW tego nie
-naprawia. Plan:
-
-- **Logowanie co 10 kroków** (nowe, per warstwa MoE): span biasu (max − min `expert_bias`),
-  przeciążenie = max obciążenie eksperta / uczciwy udział, oraz (warstwa 1) średni cosinus
-  wejść routera w batchu. Do tensorboard/wandb.
-- **Progi reakcji** (porównanie z biegiem Adama na tych samych krokach): jeśli w warstwie 1
-  span lub przeciążenie wyraźnie rośnie względem Adama →
-  1) `--muon-lr-mult 0.5` (najsilniejszy efekt w pracy),
-  2) bias balansujący 4e-3 zamiast 1e-3.
-- Zastrzeżenie: praca jest na modelach 50–2000× mniejszych i bez grupowego routingu.
-
-## 6. Testy i eksperymenty
+## 5. Testy i eksperymenty
 
 1. **CPU (pytest)**: ortogonalność NS (σ ≈ 1); rozplecenie QKV zgodne z podziałem
    z `attention.py` dla GQA 16/4; gate/up zgodne z `glu`; `none` = zwykły Muon;
@@ -118,10 +101,10 @@ naprawia. Plan:
    i rzeczywista pamięć vs Adam, czas kroku optymalizatora.
 3. **A/B, ~200 kroków** mid-treningu 2B, to samo ziarno i dane:
    Adam (referencja) vs CMuon `head` vs CMuon `qkv`. Porównujemy loss treningowy i
-   walidacyjny, normę gradientu, spiki i metryki z §5 (warstwa 1).
+   walidacyjny, normę gradientu i spiki.
 4. Pełny bieg wybranym wariantem dopiero po A/B.
 
-## 7. Otwarte
+## 6. Otwarte
 
 - Współczynniki Polar Express (arXiv 2505.16932) — do odczytania przed opcją `polar_express`.
 - Czy mnożnik ×√N ma sens dla `qkv` (CMuon) — do sprawdzenia w A/B, jeśli `qkv` wygra.
@@ -132,7 +115,6 @@ naprawia. Plan:
 - CMuon: https://arxiv.org/abs/2608.02502
 - Qwen3.8-Next: https://arxiv.org/abs/2608.30320
 - SOAP, Muon, and Beyond (NVIDIA): https://arxiv.org/abs/2607.20548
-- Muon Makes the First MoE Layer Harder to Balance: https://arxiv.org/abs/2610.37914
 - Moonlight (skala 0,2·√max): https://arxiv.org/abs/2502.16982
 - Motif 3 (eksperci osobno, NS wsadowy): https://arxiv.org/abs/2608.09119
 - Polar Express: https://arxiv.org/abs/2505.16932
