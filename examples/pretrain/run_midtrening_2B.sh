@@ -68,6 +68,7 @@ if (( WARMUP_ITERS >= TRAIN_ITERS )); then
 fi
 IFS=, read -r -a DATA_PATH <<< "${DATA_PATH_ARGS}"
 echo "data-path: ${DATA_PATH[*]}"
+echo "GPUS=${GPUS} PP: ${PP_ARGS[*]}"
 echo "TRAIN_ITERS=${TRAIN_ITERS} (auto ${AUTO_ITERS}), GBS=${GLOBAL_BATCH_SIZE}, SEQ=${SEQ_LENGTH}, LR=${LR}, router=${ROUTER_BIAS_UPDATE_RATE}, rope=${ROTARY_BASE}, topk=${MOE_ROUTER_TOPK}"
 
 RESUME="${RESUME:-0}"
