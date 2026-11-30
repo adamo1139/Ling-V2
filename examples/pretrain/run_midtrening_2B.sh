@@ -90,6 +90,14 @@ export NVTE_FUSED_ATTN="${NVTE_FUSED_ATTN:-0}"
 export NVTE_UNFUSED_ATTN="${NVTE_UNFUSED_ATTN:-0}"
 export NCCL_NVLS_ENABLE="${NCCL_NVLS_ENABLE:-0}"
 export NCCL_CUMEM_ENABLE="${NCCL_CUMEM_ENABLE:-0}"
+case "${OPTIMIZER:-adam}" in
+    adam) optimizer_args=(--optimizer adam --use-distributed-optimizer) ;;
+    cmuon)
+        optimizer_args=(--optimizer cmuon)
+        export PYTHONPATH="${REPO_DIR}/training/megatron${PYTHONPATH:+:${PYTHONPATH}}"
+        ;;
+    *) echo "Nieobsługiwany OPTIMIZER: ${OPTIMIZER}" >&2; exit 1 ;;
+esac
 export PYTHONPATH="${MEGATRON_PATH}${PYTHONPATH:+:${PYTHONPATH}}"
 
 mkdir -p "${SAVE_CHECKPOINT}"
@@ -104,7 +112,7 @@ torchrun --standalone --nproc_per_node="${GPUS}" "${MEGATRON_PATH}/pretrain_gpt.
     --data-path "${DATA_PATH[@]}" --split 9999,1,0 \
     --tokenizer-type HuggingFaceTokenizer --tokenizer-model "${REPO_DIR}/resource/tokenizer/apt4" \
     --seq-length "${SEQ_LENGTH}" --micro-batch-size 1 --global-batch-size "${GLOBAL_BATCH_SIZE}" \
-    --train-iters "${TRAIN_ITERS}" --bf16 --optimizer adam --use-distributed-optimizer \
+    --train-iters "${TRAIN_ITERS}" --bf16 "${optimizer_args[@]}" \
     --lr "${LR}" --min-lr "${LR}" --lr-decay-style constant --lr-warmup-iters "${WARMUP_ITERS}" \
     --weight-decay 0.1 --adam-beta1 0.9 --adam-beta2 0.95 --clip-grad 1.0 --seed 2026 \
     --moe-router-bias-update-rate "${ROUTER_BIAS_UPDATE_RATE}" \

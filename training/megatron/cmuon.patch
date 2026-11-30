@@ -1,0 +1,98 @@
+--- a/megatron/core/optimizer/__init__.py
++++ b/megatron/core/optimizer/__init__.py
+@@ -29,7 +29,7 @@
+ 
+ from ..distributed.param_and_grad_buffer import _ParamAndGradBuffer
+ from ..transformer.module import MegatronModule
+-from ..utils import is_te_min_version, log_single_rank
++from ..utils import get_model_config, is_te_min_version, log_single_rank
+ from .distrib_optimizer import DistributedOptimizer
+ from .grad_scaler import ConstantGradScaler, DynamicGradScaler
+ from .optimizer import (
+@@ -53,6 +53,7 @@
+     min_lr: float,
+     decoupled_lr: Optional[float],
+     decoupled_min_lr: Optional[float],
++    use_cmuon: bool = False,
+ ) -> List[Dict]:
+     """Create parameter groups for optimizer.
+ 
+@@ -85,6 +86,9 @@
+     params_map = {}
+     for model_chunk in model_chunks:
+         ddp_config = model_chunk.ddp_config
++        if use_cmuon:
++            from cmuon import tag_cmuon_parameter
++            head_dim = get_model_config(model_chunk).kv_channels
+         if ddp_config.use_custom_fsdp:
+             named_parameters = model_chunk.optimizer_named_parameters()
+         else:
+@@ -100,6 +104,9 @@
+ 
+             if not param.requires_grad:
+                 continue
++
++            if use_cmuon:
++                tag_cmuon_parameter(name, param, head_dim)
+ 
+             is_expert_parallel = not getattr(param, 'allreduce', True)
+ 
+@@ -247,6 +254,7 @@
+         min_lr=config.min_lr,
+         decoupled_lr=config.decoupled_lr,
+         decoupled_min_lr=config.decoupled_min_lr,
++        use_cmuon=config.optimizer == 'cmuon',
+     )
+     param_groups = list(filter(filter_fn, param_groups))
+     buffers = {}
+@@ -330,6 +338,14 @@
+                 **optimizer_defaults,
+             )
+             init_state_fn = None
++        elif config.optimizer == 'cmuon':
++            from cmuon import CMuonAdamW
++
++            optimizer = CMuonAdamW(
++                param_groups, lr=config.lr, weight_decay=config.weight_decay,
++                betas=(config.adam_beta1, config.adam_beta2), eps=config.adam_eps,
++            )
++            init_state_fn = None
+         elif config.optimizer == 'adamw-bnb-8bit':
+             from bitsandbytes.optim import AdamW8bit
+             kwargs = {
+--- a/megatron/core/optimizer/optimizer.py
++++ b/megatron/core/optimizer/optimizer.py
+@@ -617,6 +617,8 @@
+                             float16_params_this_group.append(param)
+                             # Create a copy
+                             main_param = param.detach().clone().float()
++                            if hasattr(param, 'cmuon_rows'):
++                                main_param.cmuon_rows = param.cmuon_rows
+                             # Copy tensor model parallel attributes.
+                             tensor_parallel.copy_tensor_model_parallel_attributes(main_param, param)
+                             if hasattr(param, 'shared'):
+--- a/megatron/training/arguments.py
++++ b/megatron/training/arguments.py
+@@ -1046,6 +1046,13 @@
+             print('Warning: disabling --no-load-rng for upcycling.')
+ 
+     # Optimizer CPU offload check
++    if args.optimizer == 'cmuon':
++        if (args.use_distributed_optimizer or args.optimizer_cpu_offload
++                or args.tensor_model_parallel_size != 1 or args.expert_tensor_parallel_size != 1):
++            raise ValueError('cmuon requires full local matrices with TP1 and no optimizer sharding/offload')
++        if not args.no_save_optim or not args.no_load_optim:
++            raise ValueError('cmuon currently requires --no-save-optim and --no-load-optim')
++
+     if args.optimizer_cpu_offload:
+         assert args.use_precision_aware_optimizer, (
+             "The optimizer cpu offload must be used in conjunction with `--use-precision-aware-optimizer`, "
+@@ -1911,7 +1918,7 @@
+                        help='Enable bias only in the QKV linear layers',
+                        dest='add_qkv_bias')
+     group.add_argument('--optimizer', type=str, default='adam',
+-                       choices=['adam', 'sgd', 'adamw-bnb-8bit'],
++                       choices=['adam', 'sgd', 'adamw-bnb-8bit', 'cmuon'],
+                        help='Optimizer function')
+     group.add_argument('--optimizer-cpu-offload', action='store_true',
+                        help='Offload optimizer state to CPU')

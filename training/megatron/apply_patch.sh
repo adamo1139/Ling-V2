@@ -2,7 +2,7 @@
 
 set -e # 如果任何命令失败，则退出脚本
 
-SCRIPT_DIR="$(dirname "$0")"
+SCRIPT_DIR="$(cd -- "$(dirname "$0")" && pwd)"
 PATCH_FILE="bailing_moe_v2.patch"
 ZIP_FILE="Megatron-LM-core_v0.13.0.zip"
 EXTRACTED_DIR="Megatron-LM-core_v0.13.0"
@@ -21,6 +21,7 @@ echo "步骤 4/4: 应用补丁..."
 cd $EXTRACTED_DIR
 patch -p1 < $PATCH_FILE
 patch -p1 < router_bias_counts.patch
+bash "$SCRIPT_DIR/apply_cmuon.sh" "$PWD"
 
 echo "补丁应用成功！"
 cd ..

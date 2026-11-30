@@ -63,7 +63,7 @@ z ustalonymi współczynnikami `(3.4445, -4.7750, 2.0315)`. Transpozycje i ilocz
 działają na dwóch ostatnich wymiarach.
 
 W kroku grupujemy wszystkie parametry Muona z gradientem po `(kształt, cmuon_rows)`,
-niezależnie od warstwy i grupy hiperparametrów Megatrona. Każda taka grupa to jeden
+w obrębie jednej instancji optymalizatora, niezależnie od warstwy i grupy hiperparametrów Megatrona. Każda taka grupa to jeden
 `torch.stack` kawałków i jedno wsadowe NS; wynik rozdzielamy z powrotem na parametry
 w kolejności stosu, a aktualizację każdego parametru liczymy z `lr` i `wd` jego własnej
 grupy. Nie potrzebujemy list ekspertów per warstwa.
@@ -104,7 +104,9 @@ Szczyt obejmuje również wyniki i bufory robocze NS. Mierzymy go na Rigdze.
    także po przejściu na kopie FP32. W szczególności `*.layer_norm_weight`, normy
    i `router.weight` muszą trafić do AdamW. Grupowanie po `(kształt, cmuon_rows)`
    musi zwrócić każdemu parametrowi jego własny kawałek wyniku. Porównać dwukrokową aktualizację grupy mieszanej
-   z osobną referencją Muona i `torch.optim.AdamW`.
+   z osobną referencją Muona i `torch.optim.AdamW`. Dwie macierze Muona o tym samym
+   kształcie i `cmuon_rows` muszą otrzymać aktualizacje zgodne z różnymi `lr` i `wd`
+   ich grup także po zmianie wartości przez harmonogram.
 4. Na Rigdze uruchomić `OPTIMIZER=cmuon TRAIN_ITERS=1` z checkpointu instruct
    i osobnym katalogiem zapisu. Przy starcie wypisać nazwy i kształty parametrów
    jednej warstwy MoE i potwierdzić nazwy wag ekspertów TE (`linear_fc1.weight0…127`,
