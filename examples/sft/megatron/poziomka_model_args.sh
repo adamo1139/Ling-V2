@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shared by SFT and HF -> DCP conversion. 128 TOTAL experts, 32 ACTIVE per token.
+# Shared by SFT and HF -> DCP conversion. 128 TOTAL experts, 32 ACTIVE per token
+# (MOE_ROUTER_TOPK=4 for the older Poziomka 5 line). PIPELINE_PARALLEL defaults to 8.
 # Matches the local linear-8-9-10-11-sqrt HF config; no rope scaling is enabled.
 #
 # ROTARY_BASE defaults to the pretrained 84000. Per Xu et al., "Base of RoPE Bounds
@@ -18,7 +19,7 @@ POZIOMKA_MODEL_ARGS=(
     --swiglu --untie-embeddings-and-output-weights --normalization RMSNorm
     --norm-epsilon 1e-6 --disable-bias-linear --transformer-impl transformer_engine
     --attention-dropout 0 --hidden-dropout 0
-    --num-experts 128 --moe-router-topk 32
+    --num-experts 128 --moe-router-topk "${MOE_ROUTER_TOPK:-32}"
     --moe-ffn-hidden-size 320 --moe-shared-expert-intermediate-size 320
     --moe-router-score-function sigmoid --moe-router-dtype fp32
     --moe-router-enable-expert-bias --moe-router-topk-scaling-factor 2.5
@@ -26,5 +27,5 @@ POZIOMKA_MODEL_ARGS=(
     --moe-layer-freq '[0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]'
     --expert-model-parallel-size 1 --expert-tensor-parallel-size 1
     --moe-grouped-gemm --moe-token-dispatcher-type alltoall
-    --pipeline-model-parallel-size 8 --tensor-model-parallel-size 1
+    --pipeline-model-parallel-size "${PIPELINE_PARALLEL:-8}" --tensor-model-parallel-size 1
 )

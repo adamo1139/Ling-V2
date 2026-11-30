@@ -23,7 +23,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 # RoPE i długość przed source: poziomka_model_args.sh rozwija ${ROTARY_BASE:-84000} przy wczytaniu.
 export MAX_POSITION_EMBEDDINGS=8192
-export ROTARY_BASE=640000   # wagi checkpointu trenowane na 640000; nie wracamy do 84000
+# 640000 dla merge'a instruct 2026-09-30-7; Poziomka 5 (topk 4): ROTARY_BASE=84000 MOE_ROUTER_TOPK=4.
+export ROTARY_BASE="${ROTARY_BASE:-640000}"
+export MOE_ROUTER_TOPK="${MOE_ROUTER_TOPK:-32}"
 source "${REPO_DIR}/examples/sft/megatron/poziomka_model_args.sh"
 
 MEGATRON_PATH="${MEGATRON_PATH:-${REPO_DIR}/Megatron-LM-core_v0.13.0}"
@@ -44,7 +46,8 @@ PIPELINE_LAYOUT='Et*3|t*2|t*2|t*2|t*2|t*2|t*2|tL'
 # zachowując selective (bez ponownego forward całego attention).
 RECOMPUTE_MODULES=(moe layernorm)
 
-[[ " ${POZIOMKA_MODEL_ARGS[*]} " == *" --rotary-base 640000 "* ]] || { echo "rotary-base w argumentach != 640000" >&2; exit 1; }
+[[ " ${POZIOMKA_MODEL_ARGS[*]} " == *" --rotary-base ${ROTARY_BASE} "* ]] || { echo "rotary-base w argumentach != ${ROTARY_BASE}" >&2; exit 1; }
+[[ " ${POZIOMKA_MODEL_ARGS[*]} " == *" --moe-router-topk ${MOE_ROUTER_TOPK} "* ]] || { echo "moe-router-topk w argumentach != ${MOE_ROUTER_TOPK}" >&2; exit 1; }
 [[ -f "${MEGATRON_PATH}/pretrain_gpt.py" ]] || { echo "Brak Megatrona: ${MEGATRON_PATH}" >&2; exit 1; }
 [[ -f "${DATA_DIR}/stats.json" ]] || { echo "Brak ${DATA_DIR}/stats.json (tokenizuj_miks.py)" >&2; exit 1; }
 
@@ -65,7 +68,7 @@ if (( WARMUP_ITERS >= TRAIN_ITERS )); then
 fi
 IFS=, read -r -a DATA_PATH <<< "${DATA_PATH_ARGS}"
 echo "data-path: ${DATA_PATH[*]}"
-echo "TRAIN_ITERS=${TRAIN_ITERS} (auto ${AUTO_ITERS}), GBS=${GLOBAL_BATCH_SIZE}, SEQ=${SEQ_LENGTH}, LR=${LR}, router=${ROUTER_BIAS_UPDATE_RATE}"
+echo "TRAIN_ITERS=${TRAIN_ITERS} (auto ${AUTO_ITERS}), GBS=${GLOBAL_BATCH_SIZE}, SEQ=${SEQ_LENGTH}, LR=${LR}, router=${ROUTER_BIAS_UPDATE_RATE}, rope=${ROTARY_BASE}, topk=${MOE_ROUTER_TOPK}"
 
 RESUME="${RESUME:-0}"
 LOAD_ARGS=(--finetune --no-load-optim --no-load-rng --override-opt_param-scheduler)

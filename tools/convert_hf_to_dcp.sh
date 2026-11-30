@@ -3,6 +3,8 @@ set -euo pipefail
 
 # Convert HF BailingMoeV2 checkpoint to Megatron DCP format.
 # Uses the same model config as training, run with torchrun.
+# GPUS must equal PIPELINE_PARALLEL (importer needs equal stages), e.g. on 7 GPUs:
+#   GPUS=4 PIPELINE_PARALLEL=4 ROTARY_BASE=84000 MOE_ROUTER_TOPK=4 bash tools/convert_hf_to_dcp.sh HF DCP
 
 # Preserve the user's working patched-P2P/NCCL configuration.
 export NCCL_NVLS_ENABLE="${NCCL_NVLS_ENABLE:-0}"
@@ -26,7 +28,7 @@ source "${REPO_DIR}/examples/sft/megatron/poziomka_model_args.sh"
 [[ ! -e "${DCP_SAVE_PATH}" ]] || { echo "Refusing existing output: ${DCP_SAVE_PATH}" >&2; exit 1; }
 
 PYTHONPATH="${MEGATRON_PATH}${PYTHONPATH:+:${PYTHONPATH}}" \
-torchrun --standalone --nproc_per_node=8 \
+torchrun --standalone --nproc_per_node="${GPUS:-8}" \
     "${SCRIPT_DIR}/load_hf_save_dcp.py" \
     --hf-path "${HF_PATH}" \
     --save-iteration "${ITERATION}" \
